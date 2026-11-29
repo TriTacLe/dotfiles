@@ -1,0 +1,71 @@
+#!/bin/bash
+set -euo pipefail
+
+services=(litellm claude-rag-serve)
+# Anchored so an editor or shell that merely mentions the path is not frozen too.
+slideshow='^/bin/bash [^ ]*hypr/scripts/wallpaper-slideshow\.sh$'
+
+have() { command -v "$1" >/dev/null 2>&1; }
+in_hyprland() { [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && have hyprctl; }
+
+# Lowest refresh the internal panel offers at its current resolution.
+slow_panel() {
+  have jq || return 0
+  local lua
+  lua=$(hyprctl monitors -j | jq -r '
+    [.[] | select(.name | startswith("eDP"))][0] // empty
+    | . as $m
+    | [$m.availableModes[]
+       | select(startswith("\($m.width)x\($m.height)@"))
+       | rtrimstr("Hz")]
+    | sort_by(split("@")[1] | tonumber)[0] // empty
+    | "hl.monitor({ output = \"\($m.name)\", mode = \"\(.)\", position = \"\($m.x)x\($m.y)\", scale = \($m.scale) })"')
+  [ -n "$lua" ] && hyprctl eval "$lua" >/dev/null
+  return 0
+}
+
+# sudo needs a terminal to ask for the password, so a keybind run skips TLP.
+tlp_set() {
+  have tlp || return 0
+  if [ -t 0 ]; then
+    sudo tlp "$1" >/dev/null || echo "tlp $1 failed" >&2
+  else
+    echo "no terminal, TLP left alone" >&2
+  fi
+}
+
+on() {
+  have brightnessctl && brightnessctl -q set 20%
+  if in_hyprland; then
+    hyprctl eval 'hl.config({ animations = { enabled = false }, decoration = { blur = { enabled = false }, shadow = { enabled = false } } })' >/dev/null
+    slow_panel
+  fi
+  systemctl --user stop "${services[@]}" 2>/dev/null || true
+  pkill -STOP -f "$slideshow" || true
+  have rfkill && rfkill block bluetooth
+  tlp_set power-saver
+  have notify-send && notify-send "Power saving on"
+}
+
+off() {
+  in_hyprland && hyprctl reload >/dev/null
+  # Same levels as 90-backlight-on-power.rules.
+  if have brightnessctl; then
+    if [ "$(cat /sys/class/power_supply/AC/online 2>/dev/null)" = 1 ]; then
+      brightnessctl -q set 100%
+    else
+      brightnessctl -q set 40%
+    fi
+  fi
+  systemctl --user start "${services[@]}" 2>/dev/null || true
+  pkill -CONT -f "$slideshow" || true
+  have rfkill && rfkill unblock bluetooth
+  tlp_set start
+  have notify-send && notify-send "Power saving off"
+}
+
+case "${1:-on}" in
+  on)  on ;;
+  off) off ;;
+  *)   echo "usage: powersave [on|off]" >&2; exit 1 ;;
+esac
