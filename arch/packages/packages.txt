@@ -46,7 +46,6 @@ decibels
 dhcpcd
 direnv
 discover
-dnsmasq
 docker
 dog
 doggo
@@ -126,7 +125,6 @@ gvfs-nfs
 gvfs-onedrive
 gvfs-smb
 gvfs-wsdd
-hostapd
 htop
 httpie
 hyperfine
