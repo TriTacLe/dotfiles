@@ -46,6 +46,7 @@ decibels
 dhcpcd
 direnv
 discover
+dnsmasq
 docker
 dog
 doggo
