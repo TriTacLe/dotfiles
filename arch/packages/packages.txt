@@ -169,6 +169,7 @@ kwrited
 layer-shell-qt
 lazygit
 less
+libfaketime
 libkscreen
 libksysguard
 libplasma
