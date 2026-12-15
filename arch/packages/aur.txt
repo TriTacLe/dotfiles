@@ -6,6 +6,7 @@ checkstyle
 claude-desktop-appimage
 espanso-wayland-bin
 google-chrome
+gtksourceviewmm
 hyprswitch
 jql
 kgamma

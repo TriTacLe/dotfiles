@@ -114,7 +114,6 @@ grilo-plugins
 grim
 gst-plugin-pipewire
 gtksourceview3
-gtksourceviewmm
 gvfs
 gvfs-afc
 gvfs-dnssd
