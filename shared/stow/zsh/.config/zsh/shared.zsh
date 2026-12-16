@@ -231,6 +231,14 @@ alias fnd='ls -a | grep -i'
 alias py='python'
 alias o='opencode'
 alias claudd='claude --dangerously-skip-permissions'
+# Interactive claude runs in tmux so the StopFailure hook can type "continue" after a network drop.
+claude() {
+    if [[ -z $TMUX && -t 0 && -t 1 && ${@[(I)(-p|--print)]} -eq 0 ]] && (( $+commands[tmux] )); then
+        tmux new-session -c "$PWD" "$commands[claude]" "$@"
+    else
+        command claude "$@"
+    fi
+}
 # Claude Code on the local LiteLLM hub (~/.claude/litellm). Shell exports only,
 # because a settings.json env value would move every session off the subscription.
 claude-hub() {
