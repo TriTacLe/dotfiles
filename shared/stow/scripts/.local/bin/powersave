@@ -4,6 +4,8 @@ set -euo pipefail
 services=(litellm claude-rag-serve)
 # Anchored so an editor or shell that merely mentions the path is not frozen too.
 slideshow='^/bin/bash [^ ]*hypr/scripts/wallpaper-slideshow\.sh$'
+containers_state="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/powersave-containers"
+bat=/sys/class/power_supply/BAT0
 
 have() { command -v "$1" >/dev/null 2>&1; }
 in_hyprland() { [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && have hyprctl; }
@@ -24,26 +26,56 @@ slow_panel() {
   return 0
 }
 
-# sudo needs a terminal to ask for the password, so a keybind run skips TLP.
-tlp_set() {
-  have tlp || return 0
+# sudo needs a terminal to ask for the password, so a keybind run skips this.
+# One sudo call so one prompt covers the TLP profile and tailscaled.
+root_step() {
   if [ -t 0 ]; then
-    sudo tlp "$1" >/dev/null || echo "tlp $1 failed" >&2
+    sudo sh -c 'command -v tlp >/dev/null && tlp "$1" >/dev/null
+                systemctl "$2" tailscaled 2>/dev/null; true' sh "$1" "$2" ||
+      echo "root step failed" >&2
   else
-    echo "no terminal, TLP left alone" >&2
+    echo "no terminal, TLP and tailscaled left alone" >&2
   fi
+}
+
+# Compose containers only, so MCP containers of running sessions are left alone.
+stop_containers() {
+  have docker || return 0
+  docker ps -q --filter label=com.docker.compose.project >"$containers_state" 2>/dev/null || return 0
+  [ -s "$containers_state" ] && xargs docker stop <"$containers_state" >/dev/null
+  return 0
+}
+
+start_containers() {
+  [ -s "$containers_state" ] && have docker && xargs docker start <"$containers_state" >/dev/null
+  rm -f "$containers_state"
+}
+
+# Battery gauge reports microamps and microvolts; average their product.
+draw() {
+  local secs=${1:-30} i sum=0
+  if [ "$(cat "$bat/status")" != Discharging ]; then
+    echo "not discharging, unplug to measure" >&2
+    exit 1
+  fi
+  for ((i = 0; i < secs; i++)); do
+    sum=$((sum + ($(cat "$bat/current_now") / 1000) * ($(cat "$bat/voltage_now") / 1000)))
+    sleep 1
+  done
+  awk -v s="$sum" -v n="$secs" 'BEGIN { printf "%.1f W average over %d s\n", s / n / 1e6, n }'
 }
 
 on() {
   have brightnessctl && brightnessctl -q set 20%
   if in_hyprland; then
-    hyprctl eval 'hl.config({ animations = { enabled = false }, decoration = { blur = { enabled = false }, shadow = { enabled = false } } })' >/dev/null
+    hyprctl eval 'hl.config({ animations = { enabled = false }, decoration = { blur = { enabled = false }, shadow = { enabled = false } }, misc = { disable_autoreload = true } })' >/dev/null
     slow_panel
   fi
   systemctl --user stop "${services[@]}" 2>/dev/null || true
+  stop_containers
   pkill -STOP -f "$slideshow" || true
   have rfkill && rfkill block bluetooth
-  tlp_set power-saver
+  root_step power-saver stop
   have notify-send && notify-send "Power saving on"
 }
 
@@ -58,14 +90,16 @@ off() {
     fi
   fi
   systemctl --user start "${services[@]}" 2>/dev/null || true
+  start_containers
   pkill -CONT -f "$slideshow" || true
   have rfkill && rfkill unblock bluetooth
-  tlp_set start
+  root_step start start
   have notify-send && notify-send "Power saving off"
 }
 
 case "${1:-on}" in
-  on)  on ;;
-  off) off ;;
-  *)   echo "usage: powersave [on|off]" >&2; exit 1 ;;
+  on)   on ;;
+  off)  off ;;
+  draw) draw "${2:-30}" ;;
+  *)    echo "usage: powersave [on|off|draw [seconds]]" >&2; exit 1 ;;
 esac

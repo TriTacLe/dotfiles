@@ -94,7 +94,7 @@
         //shows the current weather and forecast
         "tooltip" : true,
         "format" : "{}",
-        "interval" : 30,
+        "interval" : 1800,
         "exec" : "python3 ~/.config/waybar/scripts/waybar-wttr.py",
         "return-type" : "json"
     },
@@ -277,7 +277,7 @@
         //shows the current weather and forecast
         "tooltip" : true,
         "format" : "{}",
-        "interval" : 30,
+        "interval" : 1800,
         "exec" : "python3 ~/.config/waybar/scripts/waybar-wttr.py",
         "return-type" : "json"
     },
