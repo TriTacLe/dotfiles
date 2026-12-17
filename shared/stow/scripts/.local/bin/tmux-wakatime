@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+
+dir=${1:-$PWD}
+now=$(date +%s)
+
+# The status line passes the client's last input time; stay quiet when idle.
+if [[ -n ${2:-} ]] && ((now - $2 > 120)); then
+    exit 0
+fi
+
+stamp=${XDG_RUNTIME_DIR:-/tmp}/tmux-wakatime
+if ((now - $(cat "$stamp" 2>/dev/null || echo 0) < 120)); then
+    exit 0
+fi
+
+cli=$(command -v wakatime-cli || echo "$HOME/.wakatime/wakatime-cli")
+[[ -x $cli ]] || exit 0
+echo "$now" >"$stamp"
+
+# alternate-project, so AI heartbeats parsed in the same run keep their own project
+"$cli" --write --entity-type app --entity tmux \
+    --alternate-project "${dir##*/}" --project-folder "$dir" \
+    --plugin "tmux tmux-wakatime-hook/0.1" >/dev/null 2>&1 &
