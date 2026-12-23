@@ -2,11 +2,11 @@
 
 set -euo pipefail
 
-if ! upower -e | grep -q "battery"; then
+if ! grep -q "battery" <<<"$(upower -e)"; then
   exit 0
 fi
 
-BATTERY_PATH=$(upower -e | grep -m1 battery)
+BATTERY_PATH=$(grep -m1 battery <<<"$(upower -e)")
 BATTERY_PERCENT=$(upower -i "$BATTERY_PATH" | grep percentage | awk '{print $2}' | tr -d '%')
 BATTERY_STATE=$(upower -i "$BATTERY_PATH" | grep state | awk '{print $2}')
 
