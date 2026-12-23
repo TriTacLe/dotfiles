@@ -8,14 +8,19 @@ name="${1:-}"
 if [ -z "$name" ]; then
     name="$(awk '!/^#/ && NF {print $1}' "$conf" 2>/dev/null | fzf --reverse --prompt 'project> ')" || exit 0
 fi
-root="$(awk -v n="$name" '$1 == n {sub(/^[^ \t]+[ \t]+/, ""); print; exit}' "$conf" 2>/dev/null)"
-if [ -z "$root" ]; then
-    echo "tmux-project: no project '$name' in $conf (one 'name folder' per line)" >&2
+# A line is: name folder [session names to pin, in tab order]
+read -r _ root pins < <(awk -v n="$name" '$1 == n {print; exit}' "$conf" 2>/dev/null)
+if [ -z "${root:-}" ]; then
+    echo "tmux-project: no project '$name' in $conf (one 'name folder [pinned sessions]' per line)" >&2
     exit 1
 fi
 root="${root/#\~/$HOME}"
 
-tmux has-session -t "=$name" 2>/dev/null || tmux new-session -d -s "$name" -c "$root"
+created=""
+if ! tmux has-session -t "=$name" 2>/dev/null; then
+    tmux new-session -d -s "$name" -c "$root"
+    created="$(tmux list-windows -t "=$name" -F '#{window_id}')"
+fi
 
 # Claude windows already running under this folder move in from other sessions
 tmux list-panes -a -F '#{session_name}	#{window_id}	#{pane_current_command}	#{pane_current_path}' |
@@ -30,18 +35,35 @@ for f in "$HOME"/.claude/sessions/*.json; do
     kill -0 "$pid" 2>/dev/null && running+=" $(jq -r '.sessionId // empty' "$f")"
 done
 
-# Claude Code stores transcripts under the folder path with / and . turned into -
+# Newest transcript per session name. Claude Code stores them under the folder
+# path with / and . turned into -; files under 20k are subagent runs.
 encoded="${root//[\/.]/-}"
-seen=$'\n'
-count=0
-while IFS= read -r file; do
-    [ "$count" -lt "$max" ] || break
-    id="$(basename "$file" .jsonl)"
+names=()
+declare -A file_of recent
+while IFS=' ' read -r age file; do
     sname="$(grep -a -o '"type":"agent-name","agentName":"[^"]*"' "$file" | tail -1 | cut -d'"' -f8)"
-    [ -n "$sname" ] || continue
-    [[ $seen == *$'\n'"$sname"$'\n'* ]] && continue
-    seen+="$sname"$'\n'
+    [ -n "$sname" ] && [ -z "${file_of[$sname]:-}" ] || continue
+    file_of[$sname]="$file"
+    [ "$age" = new ] && recent[$sname]=1
+    names+=("$sname")
+done < <(find "$HOME"/.claude/projects -mindepth 2 -maxdepth 2 -path "*/${encoded}*/*.jsonl" -size +20k -printf '%T@ %p\n' 2>/dev/null |
+    sort -rn | awk -v cutoff="$(date -d "$days days ago" +%s)" '{print ($1 >= cutoff ? "new" : "old"), $2}')
+
+# Pinned names first in their given order, then the other recent ones
+order=()
+for pin in $pins; do
+    [ -n "${file_of[$pin]:-}" ] && order+=("$pin")
+done
+for sname in "${names[@]}"; do
+    [ -n "${recent[$sname]:-}" ] && [[ " $pins " != *" $sname "* ]] && order+=("$sname")
+done
+
+count=0
+for sname in "${order[@]}"; do
+    [ "$count" -lt "$max" ] || break
     count=$((count + 1))
+    file="${file_of[$sname]}"
+    id="$(basename "$file" .jsonl)"
     [[ " $running " == *" $id "* ]] && continue
 
     window=""
@@ -58,10 +80,17 @@ while IFS= read -r file; do
         [ -d "$cwd" ] || cwd="$root"
         window="$(tmux new-window -d -P -F '#{window_id}' -t "=$name:" -n "$sname" -c "$cwd")"
     fi
-    # Typed, not run: the session starts when Enter is pressed in its window
-    tmux capture-pane -p -t "$window" | grep -q -- "--resume $id" ||
-        tmux send-keys -t "$window" -l "claudd --resume $id"
-done < <(find "$HOME"/.claude/projects -mindepth 2 -maxdepth 2 -path "*/${encoded}*/*.jsonl" -mtime "-$days" -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
+    # tmux-start-pending runs this the first time the window is shown
+    tmux set -w -t "$window" @resume "claudd --resume $id"
+done
+
+# The empty window a new session starts with goes once real ones exist.
+# Select the first tab before the kill, or tmux lands on the last one.
+first="$(tmux list-windows -t "=$name" -F '#{window_id}' | grep -v -x "${created:-none}" | head -1)"
+if [ -n "$created" ] && [ -n "$first" ]; then
+    tmux select-window -t "$first"
+    tmux kill-window -t "$created"
+fi
 
 if [ -n "${TMUX:-}" ]; then
     tmux switch-client -t "=$name"
