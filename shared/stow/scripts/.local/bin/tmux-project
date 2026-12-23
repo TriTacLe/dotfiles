@@ -66,6 +66,19 @@ while IFS=' ' read -r age file; do
 done < <(find "$HOME"/.claude/projects -mindepth 2 -maxdepth 2 -path "*/${encoded}*/*.jsonl" -printf '%T@ %p\n' 2>/dev/null |
     sort -rn | awk -v cutoff="$(date -d "$days days ago" +%s)" '{print ($1 >= cutoff ? "new" : "old"), $2}')
 
+# A pin with no transcript under the folder may be a session started elsewhere
+missing=""
+for pin in $pins; do
+    [ -z "${file_of[$pin]:-}" ] && missing+="${missing:+|}$pin"
+done
+if [ -n "$missing" ]; then
+    while IFS= read -r file; do
+        sname="$(grep -a -o '"type":"agent-name","agentName":"[^"]*"' "$file" | tail -1 | cut -d'"' -f8)"
+        [[ " $pins " == *" $sname "* ]] && [ -z "${file_of[$sname]:-}" ] && file_of[$sname]="$file"
+    done < <(find "$HOME"/.claude/projects -mindepth 2 -maxdepth 2 -name '*.jsonl' -print0 2>/dev/null |
+        xargs -0 -r grep -l -a -E "\"agentName\":\"($missing)\"" | xargs -r ls -t)
+fi
+
 # Pinned names first in their given order, then the other recent ones.
 # A pin with no transcript yet becomes a new session of that name.
 order=()
