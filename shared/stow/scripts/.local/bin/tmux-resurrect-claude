@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+state="$1"
+[ -f "$state" ] || exit 0
+
+# Same folder as the state file so the final mv is an atomic rename
+tmp="$(mktemp "$state.XXXXXX")"
+while IFS= read -r line; do
+    full="${line##*$'\t'}"
+    if [[ $line == pane$'\t'* && $full == :*claude* ]]; then
+        target="$(cut -f2 <<<"$line"):$(cut -f3 <<<"$line").$(cut -f6 <<<"$line")"
+        pid="$(tmux display-message -p -t "$target" '#{pane_pid}' 2>/dev/null)"
+        id=""
+        # claude is the pane process itself or a child of the pane's shell
+        for p in $pid $(pgrep -P "${pid:-0}" -x claude); do
+            session_file="$HOME/.claude/sessions/$p.json"
+            if [ -f "$session_file" ]; then
+                id="$(jq -r '.sessionId // empty' "$session_file")"
+                break
+            fi
+        done
+        if [ -n "$id" ]; then
+            full="$(sed -E 's/ (--resume|-r)( [^- ][^ ]*)?//; s/ (--continue|-c)( |$)/\2/' <<<"$full")"
+            line="${line%$'\t'*}"$'\t'"$full --resume $id"
+        fi
+    fi
+    printf '%s\n' "$line"
+done <"$state" >"$tmp"
+mv "$tmp" "$state"
