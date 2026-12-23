@@ -1,6 +1,13 @@
 # Arch zsh config. Everything shared lives in ~/.config/zsh/shared.zsh.
 
-# p10k instant prompt, must stay at the top.
+# The first Ghostty window lands in tmux, which restores the last sessions on a fresh
+# server. Before the instant prompt, which must not see tmux take over the terminal.
+if [[ -o interactive && -z $TMUX && -z $SSH_TTY && $TERM == xterm-ghostty ]] &&
+   (( $+commands[tmux] )) && [[ -z "$(tmux list-clients 2>/dev/null)" ]]; then
+    tmux attach 2>/dev/null || tmux new-session
+fi
+
+# p10k instant prompt, must stay below only the tmux handoff.
 typeset -g POWERLEVEL9K_INSTANT_PROMPT=quiet
 if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
     source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
