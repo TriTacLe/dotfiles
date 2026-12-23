@@ -21,8 +21,13 @@ name="${1:-}"
 if [ -z "$name" ]; then
     name="$(awk '!/^#/ && NF {print $1}' "$conf" 2>/dev/null | fzf --reverse --prompt 'project> ')" || exit 0
 fi
-# A line is: name folder [session names to pin, in tab order]
+# A line is: name folder [session names to pin, in tab order, or !name to hide one]
 read -r _ root pins < <(awk -v n="$name" '$1 == n {print; exit}' "$conf" 2>/dev/null)
+hidden=""
+for pin in $pins; do
+    [[ $pin == !* ]] && hidden+=" ${pin#!}"
+done
+pins="$(tr " " "\n" <<<"$pins" | grep -v "^!" | tr "\n" " ")"
 if [ -z "${root:-}" ]; then
     echo "tmux-project: no project '$name' in $conf (one 'name folder [pinned sessions]' per line)" >&2
     exit 1
@@ -86,7 +91,7 @@ for pin in $pins; do
     order+=("$pin")
 done
 for sname in "${names[@]}"; do
-    [ -n "${recent[$sname]:-}" ] && [[ " $pins " != *" $sname "* ]] && order+=("$sname")
+    [ -n "${recent[$sname]:-}" ] && [[ " $pins $hidden " != *" $sname "* ]] && order+=("$sname")
 done
 
 count=0
