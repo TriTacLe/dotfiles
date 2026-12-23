@@ -90,7 +90,8 @@ for sname in "${order[@]}"; do
 
     window=""
     while IFS=$'\t' read -r wid wname wcmd; do
-        if [ "$wname" = "$sname" ]; then
+        # The starter window is auto-named after the folder, which can equal a session name
+        if [ "$wname" = "$sname" ] && [ "$wid" != "$created" ]; then
             window="$wid"
             [ "$wcmd" = claude ] && window=skip
             break
