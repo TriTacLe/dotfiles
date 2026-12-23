@@ -4,6 +4,19 @@ conf="${XDG_CONFIG_HOME:-$HOME/.config}/tmux-projects.conf"
 days=14
 max=8
 
+# After a restore: every open project gets its pending tabs back
+if [ "${1:-}" = --rearm ]; then
+    tmux list-sessions -F '#{session_name}' | while IFS= read -r session; do
+        awk -v n="$session" '$1 == n {found = 1} END {exit !found}' "$conf" 2>/dev/null && "$0" -d "$session"
+    done
+    exit 0
+fi
+detached=""
+if [ "${1:-}" = -d ]; then
+    detached=1
+    shift
+fi
+
 name="${1:-}"
 if [ -z "$name" ]; then
     name="$(awk '!/^#/ && NF {print $1}' "$conf" 2>/dev/null | fzf --reverse --prompt 'project> ')" || exit 0
@@ -36,23 +49,28 @@ for f in "$HOME"/.claude/sessions/*.json; do
 done
 
 # Newest transcript per session name. Claude Code stores them under the folder
-# path with / and . turned into -; files under 20k are subagent runs.
+# path with / and . turned into -.
 encoded="${root//[\/.]/-}"
 names=()
 declare -A file_of recent
+# One grep over everything: most transcripts are unnamed subagent runs
+named="$(find "$HOME"/.claude/projects -mindepth 2 -maxdepth 2 -path "*/${encoded}*/*.jsonl" -print0 2>/dev/null |
+    xargs -0 -r grep -l -a '"type":"agent-name"')"
 while IFS=' ' read -r age file; do
+    [[ $'\n'"$named"$'\n' == *$'\n'"$file"$'\n'* ]] || continue
     sname="$(grep -a -o '"type":"agent-name","agentName":"[^"]*"' "$file" | tail -1 | cut -d'"' -f8)"
     [ -n "$sname" ] && [ -z "${file_of[$sname]:-}" ] || continue
     file_of[$sname]="$file"
     [ "$age" = new ] && recent[$sname]=1
     names+=("$sname")
-done < <(find "$HOME"/.claude/projects -mindepth 2 -maxdepth 2 -path "*/${encoded}*/*.jsonl" -size +20k -printf '%T@ %p\n' 2>/dev/null |
+done < <(find "$HOME"/.claude/projects -mindepth 2 -maxdepth 2 -path "*/${encoded}*/*.jsonl" -printf '%T@ %p\n' 2>/dev/null |
     sort -rn | awk -v cutoff="$(date -d "$days days ago" +%s)" '{print ($1 >= cutoff ? "new" : "old"), $2}')
 
-# Pinned names first in their given order, then the other recent ones
+# Pinned names first in their given order, then the other recent ones.
+# A pin with no transcript yet becomes a new session of that name.
 order=()
 for pin in $pins; do
-    [ -n "${file_of[$pin]:-}" ] && order+=("$pin")
+    order+=("$pin")
 done
 for sname in "${names[@]}"; do
     [ -n "${recent[$sname]:-}" ] && [[ " $pins " != *" $sname "* ]] && order+=("$sname")
@@ -62,9 +80,13 @@ count=0
 for sname in "${order[@]}"; do
     [ "$count" -lt "$max" ] || break
     count=$((count + 1))
-    file="${file_of[$sname]}"
-    id="$(basename "$file" .jsonl)"
-    [[ " $running " == *" $id "* ]] && continue
+    file="${file_of[$sname]:-}"
+    start="claudd --name $sname"
+    if [ -n "$file" ]; then
+        id="$(basename "$file" .jsonl)"
+        [[ " $running " == *" $id "* ]] && continue
+        start="claudd --resume $id"
+    fi
 
     window=""
     while IFS=$'\t' read -r wid wname wcmd; do
@@ -76,12 +98,13 @@ for sname in "${order[@]}"; do
     done < <(tmux list-windows -t "=$name" -F '#{window_id}	#{window_name}	#{pane_current_command}')
     [ "$window" = skip ] && continue
     if [ -z "$window" ]; then
-        cwd="$(grep -a -m1 -o '"cwd":"[^"]*"' "$file" | cut -d'"' -f4)"
+        cwd=""
+        [ -n "$file" ] && cwd="$(grep -a -m1 -o '"cwd":"[^"]*"' "$file" | cut -d'"' -f4)"
         [ -d "$cwd" ] || cwd="$root"
         window="$(tmux new-window -d -P -F '#{window_id}' -t "=$name:" -n "$sname" -c "$cwd")"
     fi
     # tmux-start-pending runs this the first time the window is shown
-    tmux set -w -t "$window" @resume "claudd --resume $id"
+    tmux set -w -t "$window" @resume "$start"
 done
 
 # The empty window a new session starts with goes once real ones exist.
@@ -92,6 +115,7 @@ if [ -n "$created" ] && [ -n "$first" ]; then
     tmux kill-window -t "$created"
 fi
 
+[ -n "$detached" ] && exit 0
 if [ -n "${TMUX:-}" ]; then
     tmux switch-client -t "=$name"
 else
