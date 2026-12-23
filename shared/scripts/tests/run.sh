@@ -315,7 +315,7 @@ check "the subject still names only the explicit package" "-eza" \
     "$(subject | sed 's/.*\] //')"
 check "the body lists the pruned deps" "pruned deps: libgit2 terminfo" "$(pushed %b master)"
 check "an earlier transaction block is not read" "yes" \
-    "$(pushed %B master | grep -q stale-from-last-time && echo no || echo yes)"
+    "$(grep -q stale-from-last-time <<<"$(pushed %B master)" && echo no || echo yes)"
 unset LOGSTUB
 
 echo ""
@@ -399,9 +399,9 @@ check "pruned deps are reported" "[-] Pruned dependencies: libevent libutempter"
 check "the subject names only the manual package" "APT -tmux" "$(subject | sed 's/.*\] //')"
 check "the body lists the pruned deps" "pruned deps: libevent libutempter" "$(pushed %b master)"
 check "an earlier dpkg run is not read" "yes" \
-    "$(pushed %B master | grep -q stale-from-last-time && echo no || echo yes)"
+    "$(grep -q stale-from-last-time <<<"$(pushed %B master)" && echo no || echo yes)"
 check "a status line is not mistaken for a removal" "yes" \
-    "$(pushed %B master | grep -q half-configured && echo no || echo yes)"
+    "$(grep -q half-configured <<<"$(pushed %B master)" && echo no || echo yes)"
 unset LOGSTUB
 
 echo ""
