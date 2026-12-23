@@ -4,7 +4,8 @@
 # server. Before the instant prompt, which must not see tmux take over the terminal.
 if [[ -o interactive && -z $TMUX && -z $SSH_TTY && $TERM == xterm-ghostty ]] &&
    (( $+commands[tmux] )) && [[ -z "$(tmux list-clients 2>/dev/null)" ]]; then
-    tmux attach 2>/dev/null || tmux new-session
+    # The server keeps this PATH for its hooks, and shared.zsh has not run yet
+    PATH="$HOME/.local/bin:$PATH" tmux attach 2>/dev/null || PATH="$HOME/.local/bin:$PATH" tmux new-session
 fi
 
 # p10k instant prompt, must stay below only the tmux handoff.
