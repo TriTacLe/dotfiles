@@ -1,4 +1,20 @@
 #!/usr/bin/env bash
+# After a restore: each saved claude waits in its window until the window is first shown
+if [ "${1:-}" = --arm ]; then
+    state="${XDG_DATA_HOME:-$HOME/.local/share}/tmux/resurrect/last"
+    [ -f "$state" ] || exit 0
+    while IFS= read -r line; do
+        full="${line##*$'\t'}"
+        [[ $line == pane$'\t'* && $full == :*claud* ]] || continue
+        tmux set -w -t "$(cut -f2 <<<"$line"):$(cut -f3 <<<"$line")" @resume "${full#:}"
+    done <"$state"
+    # The window already on screen gets no change hook
+    tmux list-clients -F '#{pane_id}' | while IFS= read -r pane; do
+        tmux-start-pending "$pane"
+    done
+    exit 0
+fi
+
 state="$1"
 [ -f "$state" ] || exit 0
 
@@ -6,21 +22,27 @@ state="$1"
 tmp="$(mktemp "$state.XXXXXX")"
 while IFS= read -r line; do
     full="${line##*$'\t'}"
-    if [[ $line == pane$'\t'* && $full == :*claude* ]]; then
+    if [[ $line == pane$'\t'* ]]; then
         target="$(cut -f2 <<<"$line"):$(cut -f3 <<<"$line").$(cut -f6 <<<"$line")"
-        pid="$(tmux display-message -p -t "$target" '#{pane_pid}' 2>/dev/null)"
-        id=""
-        # claude is the pane process itself or a child of the pane's shell
-        for p in $pid $(pgrep -P "${pid:-0}" -x claude); do
-            session_file="$HOME/.claude/sessions/$p.json"
-            if [ -f "$session_file" ]; then
-                id="$(jq -r '.sessionId // empty' "$session_file")"
-                break
+        if [[ $full == :*claude* ]]; then
+            pid="$(tmux display-message -p -t "$target" '#{pane_pid}' 2>/dev/null)"
+            id=""
+            # claude is the pane process itself or a child of the pane's shell
+            for p in $pid $(pgrep -P "${pid:-0}" -x claude); do
+                session_file="$HOME/.claude/sessions/$p.json"
+                if [ -f "$session_file" ]; then
+                    id="$(jq -r '.sessionId // empty' "$session_file")"
+                    break
+                fi
+            done
+            if [ -n "$id" ]; then
+                full="$(sed -E 's/ (--resume|-r)( [^- ][^ ]*)?//; s/ (--continue|-c)( |$)/\2/' <<<"$full")"
+                line="${line%$'\t'*}"$'\t'"$full --resume $id"
             fi
-        done
-        if [ -n "$id" ]; then
-            full="$(sed -E 's/ (--resume|-r)( [^- ][^ ]*)?//; s/ (--continue|-c)( |$)/\2/' <<<"$full")"
-            line="${line%$'\t'*}"$'\t'"$full --resume $id"
+        elif [ "$(cut -f9 <<<"$line")" = 1 ]; then
+            # A window not opened since the restore keeps its pending claude
+            pending="$(tmux show -wv -t "$target" @resume 2>/dev/null)"
+            [ -n "$pending" ] && line="${line%$'\t'*}"$'\t'":$pending"
         fi
     fi
     printf '%s\n' "$line"
