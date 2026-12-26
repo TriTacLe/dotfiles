@@ -114,6 +114,8 @@ for sname in "${order[@]}"; do
         if [ "$wname" = "$sname" ] && [ "$wid" != "$created" ]; then
             window="$wid"
             [ "$wcmd" = claude ] && window=skip
+            # A window armed by a restore keeps the session it already has
+            [ -n "$(tmux show -wqv -t "$wid" @resume)" ] && window=skip
             break
         fi
     done < <(tmux list-windows -t "=$name" -F '#{window_id}	#{window_name}	#{pane_current_command}')

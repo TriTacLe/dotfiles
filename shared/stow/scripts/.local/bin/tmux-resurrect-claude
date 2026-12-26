@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # After a restore: each saved claude waits in its window until the window is first shown
 if [ "${1:-}" = --arm ]; then
-    state="${XDG_DATA_HOME:-$HOME/.local/share}/tmux/resurrect/last"
+    # Same default as resurrect: the legacy folder wins when it exists
+    dir="${XDG_DATA_HOME:-$HOME/.local/share}/tmux/resurrect"
+    [ -d "$HOME/.tmux/resurrect" ] && dir="$HOME/.tmux/resurrect"
+    state="$(tmux show -gqv @resurrect-dir)"
+    state="${state:-$dir}/last"
     [ -f "$state" ] || exit 0
     while IFS= read -r line; do
         full="${line##*$'\t'}"
-        [[ $line == pane$'\t'* && $full == :*claud* ]] || continue
+        [[ $line == pane$'\t'* && $full =~ ^:([^ ]*/)?claud[ed]( |$) ]] || continue
         tmux set -w -t "$(cut -f2 <<<"$line"):$(cut -f3 <<<"$line")" @resume "${full#:}"
     done <"$state"
     # The window already on screen gets no change hook
